@@ -118,15 +118,15 @@ async def apply_to_job(
                     break
 
             filled = 0
-            if await _fill_if_present(target_frame, ['input[name="first_name"]', 'input[id*="first_name"]', 'input[autocomplete="given-name"]', 'input[placeholder*="First" i]'], first_name):
+            if await _fill_if_present(target_frame, ['input[name="first_name"]', 'input[id*="first_name"]', 'input[autocomplete="given-name"]', 'input[placeholder*="First" i]', 'input[name*="vorname" i]'], first_name):
                 filled += 1
-            if await _fill_if_present(target_frame, ['input[name="last_name"]', 'input[id*="last_name"]', 'input[autocomplete="family-name"]', 'input[placeholder*="Last" i]'], last_name):
+            if await _fill_if_present(target_frame, ['input[name="last_name"]', 'input[id*="last_name"]', 'input[autocomplete="family-name"]', 'input[placeholder*="Last" i]', 'input[name*="nachname" i]'], last_name):
                 filled += 1
-            if await _fill_if_present(target_frame, ['input[name="name"]', 'input[placeholder*="Full name" i]', 'input[placeholder*="Your name" i]', 'input[name*="full_name" i]'], full_name):
+            if await _fill_if_present(target_frame, ['input[name="name"]', 'input[placeholder*="Full name" i]', 'input[placeholder*="Your name" i]', 'input[name*="full_name" i]', 'input[name*="nome" i]'], full_name):
                 filled += 1
-            if await _fill_if_present(target_frame, ['input[type="email"]', 'input[name*="email" i]', 'input[placeholder*="Email" i]'], email):
+            if await _fill_if_present(target_frame, ['input[type="email"]', 'input[name*="email" i]', 'input[placeholder*="Email" i]', 'input[placeholder*="E-Mail" i]'], email):
                 filled += 1
-            if await _fill_if_present(target_frame, ['input[type="tel"]', 'input[name*="phone" i]', 'input[placeholder*="Phone" i]'], phone):
+            if await _fill_if_present(target_frame, ['input[type="tel"]', 'input[name*="phone" i]', 'input[placeholder*="Phone" i]', 'input[name*="telefon" i]', 'input[name*="telefone" i]'], phone):
                 filled += 1
             if await _fill_if_present(target_frame, ['input[name*="linkedin" i]', 'input[placeholder*="LinkedIn" i]'], linkedin):
                 filled += 1
@@ -134,6 +134,30 @@ async def apply_to_job(
                 filled += 1
             if await _fill_if_present(target_frame, ['textarea[name*="cover" i]', 'textarea[name*="comments" i]', 'textarea'], req.coverLetter):
                 filled += 1
+
+            # Fallback: label-based matching for any remaining visible text/email/tel inputs
+            if filled < 2:
+                label_map = [
+                    (["first name", "given name", "vorname"], first_name),
+                    (["last name", "surname", "family name", "nachname"], last_name),
+                    (["full name", "your name", "name"], full_name),
+                    (["email", "e-mail"], email),
+                    (["phone", "mobile", "telephone", "telefon"], phone),
+                ]
+                for keywords, val in label_map:
+                    if not val:
+                        continue
+                    for kw in keywords:
+                        try:
+                            inp = target_frame.get_by_label(kw, exact=False).first
+                            if await inp.count() > 0 and await inp.is_visible():
+                                current_val = await inp.input_value()
+                                if not current_val:
+                                    await inp.fill(val)
+                                    filled += 1
+                                    break
+                        except Exception:
+                            continue
 
             logs.append(f"Filled {filled} text fields")
 
@@ -157,17 +181,27 @@ async def apply_to_job(
 
             # Attempt submit if standard ATS form and fields were filled
             if filled >= 2:
-                submit_btn = page.locator('button[type="submit"], input[type="submit"]').first
-                if await submit_btn.count() > 0 and await submit_btn.is_visible():
-                    await submit_btn.click()
-                    await page.wait_for_timeout(2500)
-                    logs.append("Clicked submit button")
-                    await browser.close()
-                    return {
-                        "status": "applied",
-                        "reason": f"Autonomously filled {filled} fields and submitted on {req.platform}.",
-                        "log": "\n".join(logs),
-                    }
+                for sub_sel in [
+                    'button[type="submit"]',
+                    'input[type="submit"]',
+                    'button:has-text("Submit Application")',
+                    'button:has-text("Submit")',
+                    'button:has-text("Send Application")',
+                ]:
+                    try:
+                        submit_btn = target_frame.locator(sub_sel).first
+                        if await submit_btn.count() > 0 and await submit_btn.is_visible():
+                            await submit_btn.click()
+                            await page.wait_for_timeout(2500)
+                            logs.append(f"Clicked submit button: {sub_sel}")
+                            await browser.close()
+                            return {
+                                "status": "applied",
+                                "reason": f"Autonomously filled {filled} fields and submitted on {req.platform}.",
+                                "log": "\n".join(logs),
+                            }
+                    except Exception:
+                        continue
 
             await browser.close()
             return {

@@ -59,7 +59,11 @@ export async function POST(req: Request) {
         missingSkills,
       };
     })
-    .sort((a, b) => b.matchScore - a.matchScore)
+    .sort((a, b) => {
+      const aDirect = ["greenhouse", "lever", "ashby"].includes(a.platform) ? 8 : 0;
+      const bDirect = ["greenhouse", "lever", "ashby"].includes(b.platform) ? 8 : 0;
+      return b.matchScore + bDirect - (a.matchScore + aDirect);
+    })
     .slice(0, 50);
 
   return NextResponse.json({

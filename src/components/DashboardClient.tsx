@@ -55,6 +55,7 @@ interface ApplicationItem {
   matchScore: number;
   status: string;
   statusReason: string | null;
+  workerLog?: string | null;
   coverLetter: string | null;
   createdAt: string;
   job?: {
@@ -101,6 +102,7 @@ export default function DashboardClient({
   const [applying, setApplying] = useState(false);
   const [banner, setBanner] = useState<{ type: "ok" | "err"; text: string } | null>(null);
   const [activeTab, setActiveTab] = useState<"jobs" | "applications" | "settings">("jobs");
+  const [appFilter, setAppFilter] = useState<"all" | "needs_review" | "applied" | "skipped">("all");
 
   useEffect(() => {
     void loadInitial();
@@ -521,24 +523,51 @@ export default function DashboardClient({
         )}
 
         {activeTab === "applications" && (
-          <div className="space-y-3">
+          <div className="space-y-4">
+            {/* Stage Filter Pills */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                {(["all", "needs_review", "applied", "skipped"] as const).map((f) => {
+                  const count =
+                    f === "all"
+                      ? applications.length
+                      : applications.filter((a) => a.status === f).length;
+                  return (
+                    <button
+                      key={f}
+                      onClick={() => setAppFilter(f)}
+                      className={`rounded-lg px-3 py-1.5 text-xs font-medium capitalize cursor-pointer ${
+                        appFilter === f
+                          ? "bg-zinc-100 text-zinc-950"
+                          : "border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-white"
+                      }`}
+                    >
+                      {f.replace("_", " ")} ({count})
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Distinct Bulk Queue Bar */}
             {applications.some((a) => a.status === "needs_review" || a.status === "queued") && (
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-zinc-800 bg-zinc-900/70 px-4 py-3">
-                <span className="text-xs text-zinc-300">
-                  Bulk Actions for {applications.filter((a) => a.status === "needs_review" || a.status === "queued").length} pending item(s):
-                </span>
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-indigo-500/30 bg-indigo-950/25 px-4 py-3">
+                <div className="text-xs text-indigo-200">
+                  <span className="font-semibold">Bulk Queue Control:</span>{" "}
+                  {applications.filter((a) => a.status === "needs_review" || a.status === "queued").length} pending job(s)
+                </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     onClick={() => handleBulkReviewAction("approve_submit")}
                     disabled={applying}
-                    className="rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 disabled:opacity-40 cursor-pointer"
+                    className="rounded-lg bg-indigo-500 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-indigo-400 disabled:opacity-40 cursor-pointer"
                   >
-                    Approve & Retry All
+                    Auto-Submit All Pending
                   </button>
                   <button
                     onClick={() => handleBulkReviewAction("mark_applied")}
                     disabled={applying}
-                    className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-40 cursor-pointer"
+                    className="rounded-lg border border-indigo-400/40 bg-indigo-500/10 px-3 py-1.5 text-xs font-medium text-indigo-200 hover:bg-indigo-500/20 disabled:opacity-40 cursor-pointer"
                   >
                     Mark All Applied
                   </button>
@@ -547,17 +576,19 @@ export default function DashboardClient({
                     disabled={applying}
                     className="rounded-lg border border-zinc-700 px-3 py-1.5 text-xs font-medium text-zinc-400 hover:bg-zinc-800 disabled:opacity-40 cursor-pointer"
                   >
-                    Skip All
+                    Dismiss All
                   </button>
                 </div>
               </div>
             )}
-            {applications.length === 0 ? (
+            {applications.filter((a) => appFilter === "all" || a.status === appFilter).length === 0 ? (
               <div className="rounded-2xl border border-zinc-800 bg-zinc-900/40 p-12 text-center text-sm text-zinc-400">
-                No applications yet. Click <strong className="text-white">Auto-Apply</strong> on any matched job.
+                No applications in this stage yet.
               </div>
             ) : (
-              applications.map((app) => (
+              applications
+                .filter((a) => appFilter === "all" || a.status === appFilter)
+                .map((app) => (
                 <div key={app.id} className="rounded-2xl border border-zinc-800 bg-zinc-900/50 p-5 space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
@@ -585,7 +616,7 @@ export default function DashboardClient({
                             disabled={applying}
                             className="rounded-lg bg-emerald-500 px-2.5 py-1 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 disabled:opacity-40 cursor-pointer"
                           >
-                            Approve & Retry
+                            Submit This Job
                           </button>
                           <button
                             onClick={() => handleApplicationAction(app.id, "mark_applied")}
@@ -616,6 +647,14 @@ export default function DashboardClient({
                     </div>
                   </div>
                   {app.statusReason && <p className="text-xs text-zinc-400">{app.statusReason}</p>}
+                  {app.workerLog && (
+                    <details className="text-xs text-zinc-400 pt-1">
+                      <summary className="cursor-pointer text-zinc-400 hover:text-white">View robot log</summary>
+                      <pre className="mt-2 whitespace-pre-wrap rounded-xl bg-zinc-950 p-3 font-mono text-[11px] text-zinc-400">
+                        {app.workerLog}
+                      </pre>
+                    </details>
+                  )}
                   {app.coverLetter && (
                     <details className="text-xs text-zinc-400 pt-1">
                       <summary className="cursor-pointer text-zinc-300 hover:text-white">View tailored cover note</summary>
