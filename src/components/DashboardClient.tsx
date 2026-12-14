@@ -203,6 +203,34 @@ export default function DashboardClient({
     });
   }
 
+  async function handleApplicationAction(id: string, action: "mark_applied" | "skip" | "approve_submit") {
+    setApplying(true);
+    setBanner(null);
+    try {
+      const res = await fetch(`/api/applications/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Action failed");
+      await loadInitial();
+      setBanner({
+        type: "ok",
+        text:
+          action === "mark_applied"
+            ? "Marked application as Applied."
+            : action === "skip"
+            ? "Application skipped."
+            : `Worker result: ${data.status} — ${data.reason || ""}`,
+      });
+    } catch (err) {
+      setBanner({ type: "err", text: err instanceof Error ? err.message : "Action failed" });
+    } finally {
+      setApplying(false);
+    }
+  }
+
   const highMatchJobs = jobs.filter((j) => j.matchScore >= settings.minMatchScore);
 
   return (
@@ -475,7 +503,7 @@ export default function DashboardClient({
                       </span>
                       <span className="ml-2 text-xs text-zinc-400">({app.matchScore}% match)</span>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span
                         className={`rounded-full px-2.5 py-0.5 text-xs font-semibold uppercase ${
                           app.status === "applied"
@@ -487,6 +515,31 @@ export default function DashboardClient({
                       >
                         {app.status}
                       </span>
+                      {(app.status === "needs_review" || app.status === "queued") && (
+                        <>
+                          <button
+                            onClick={() => handleApplicationAction(app.id, "approve_submit")}
+                            disabled={applying}
+                            className="rounded-lg bg-emerald-500 px-2.5 py-1 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 disabled:opacity-40 cursor-pointer"
+                          >
+                            Approve & Retry
+                          </button>
+                          <button
+                            onClick={() => handleApplicationAction(app.id, "mark_applied")}
+                            disabled={applying}
+                            className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-40 cursor-pointer"
+                          >
+                            Mark Applied
+                          </button>
+                          <button
+                            onClick={() => handleApplicationAction(app.id, "skip")}
+                            disabled={applying}
+                            className="rounded-lg border border-zinc-700 px-2.5 py-1 text-xs font-medium text-zinc-400 hover:bg-zinc-800 disabled:opacity-40 cursor-pointer"
+                          >
+                            Skip
+                          </button>
+                        </>
+                      )}
                       {app.job?.applyUrl && (
                         <a
                           href={app.job.applyUrl}
