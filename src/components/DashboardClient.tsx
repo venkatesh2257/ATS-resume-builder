@@ -231,6 +231,39 @@ export default function DashboardClient({
     }
   }
 
+  async function handleBulkReviewAction(action: "mark_applied" | "skip" | "approve_submit") {
+    const pending = applications.filter((a) => a.status === "needs_review" || a.status === "queued");
+    if (pending.length === 0) return;
+    setApplying(true);
+    setBanner(null);
+    let appliedCount = 0;
+    let reviewCount = 0;
+    try {
+      for (const app of pending) {
+        const res = await fetch(`/api/applications/${app.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action }),
+        });
+        if (res.ok) {
+          const d = await res.json();
+          if (d.status === "applied") appliedCount++;
+          else reviewCount++;
+        }
+      }
+      await loadInitial();
+      setBanner({
+        type: "ok",
+        text:
+          action === "approve_submit"
+            ? `Bulk run finished: ${appliedCount} submitted, ${reviewCount} still need manual review.`
+            : `Updated ${pending.length} application(s).`,
+      });
+    } finally {
+      setApplying(false);
+    }
+  }
+
   const highMatchJobs = jobs.filter((j) => j.matchScore >= settings.minMatchScore);
 
   return (
@@ -489,6 +522,36 @@ export default function DashboardClient({
 
         {activeTab === "applications" && (
           <div className="space-y-3">
+            {applications.some((a) => a.status === "needs_review" || a.status === "queued") && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-zinc-800 bg-zinc-900/70 px-4 py-3">
+                <span className="text-xs text-zinc-300">
+                  Bulk Actions for {applications.filter((a) => a.status === "needs_review" || a.status === "queued").length} pending item(s):
+                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    onClick={() => handleBulkReviewAction("approve_submit")}
+                    disabled={applying}
+                    className="rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 disabled:opacity-40 cursor-pointer"
+                  >
+                    Approve & Retry All
+                  </button>
+                  <button
+                    onClick={() => handleBulkReviewAction("mark_applied")}
+                    disabled={applying}
+                    className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-40 cursor-pointer"
+                  >
+                    Mark All Applied
+                  </button>
+                  <button
+                    onClick={() => handleBulkReviewAction("skip")}
+                    disabled={applying}
+                    className="rounded-lg border border-zinc-700 px-3 py-1.5 text-xs font-medium text-zinc-400 hover:bg-zinc-800 disabled:opacity-40 cursor-pointer"
+                  >
+                    Skip All
+                  </button>
+                </div>
+              </div>
+            )}
             {applications.length === 0 ? (
               <div className="rounded-2xl border border-zinc-800 bg-zinc-900/40 p-12 text-center text-sm text-zinc-400">
                 No applications yet. Click <strong className="text-white">Auto-Apply</strong> on any matched job.

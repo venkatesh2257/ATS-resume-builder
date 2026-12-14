@@ -89,31 +89,60 @@ async def apply_to_job(
                     "log": "\n".join(logs),
                 }
 
+            # If we landed on a job description page without an email/file input, try clicking an Apply button first
+            if await page.locator('input[type="email"], input[type="file"]').count() == 0:
+                for apply_sel in [
+                    'a:has-text("Apply for this job")',
+                    'a:has-text("Apply Now")',
+                    'button:has-text("Apply for this job")',
+                    'button:has-text("Apply Now")',
+                    'a:has-text("Apply")',
+                    'button:has-text("Apply")',
+                ]:
+                    try:
+                        btn = page.locator(apply_sel).first
+                        if await btn.count() > 0 and await btn.is_visible():
+                            await btn.click()
+                            await page.wait_for_timeout(2000)
+                            logs.append(f"Clicked apply link/button: {apply_sel}")
+                            break
+                    except Exception:
+                        continue
+
+            # Check main page or Greenhouse/embedded iframe
+            target_frame = page
+            for frame in page.frames:
+                if "greenhouse" in frame.url or "lever" in frame.url or "ashby" in frame.url:
+                    target_frame = frame
+                    logs.append(f"Switched to ATS frame: {frame.url}")
+                    break
+
             filled = 0
-            if await _fill_if_present(page, ['input[name="first_name"]', 'input[id*="first_name"]', 'input[autocomplete="given-name"]'], first_name):
+            if await _fill_if_present(target_frame, ['input[name="first_name"]', 'input[id*="first_name"]', 'input[autocomplete="given-name"]', 'input[placeholder*="First" i]'], first_name):
                 filled += 1
-            if await _fill_if_present(page, ['input[name="last_name"]', 'input[id*="last_name"]', 'input[autocomplete="family-name"]'], last_name):
+            if await _fill_if_present(target_frame, ['input[name="last_name"]', 'input[id*="last_name"]', 'input[autocomplete="family-name"]', 'input[placeholder*="Last" i]'], last_name):
                 filled += 1
-            if await _fill_if_present(page, ['input[name="name"]', 'input[placeholder*="Full name" i]'], full_name):
+            if await _fill_if_present(target_frame, ['input[name="name"]', 'input[placeholder*="Full name" i]', 'input[placeholder*="Your name" i]', 'input[name*="full_name" i]'], full_name):
                 filled += 1
-            if await _fill_if_present(page, ['input[type="email"]', 'input[name*="email" i]'], email):
+            if await _fill_if_present(target_frame, ['input[type="email"]', 'input[name*="email" i]', 'input[placeholder*="Email" i]'], email):
                 filled += 1
-            if await _fill_if_present(page, ['input[type="tel"]', 'input[name*="phone" i]'], phone):
+            if await _fill_if_present(target_frame, ['input[type="tel"]', 'input[name*="phone" i]', 'input[placeholder*="Phone" i]'], phone):
                 filled += 1
-            if await _fill_if_present(page, ['input[name*="linkedin" i]', 'input[placeholder*="LinkedIn" i]'], linkedin):
+            if await _fill_if_present(target_frame, ['input[name*="linkedin" i]', 'input[placeholder*="LinkedIn" i]'], linkedin):
                 filled += 1
-            if await _fill_if_present(page, ['input[name*="github" i]', 'input[placeholder*="GitHub" i]'], github):
+            if await _fill_if_present(target_frame, ['input[name*="github" i]', 'input[placeholder*="GitHub" i]'], github):
                 filled += 1
-            if await _fill_if_present(page, ['textarea[name*="cover" i]', 'textarea[name*="comments" i]'], req.coverLetter):
+            if await _fill_if_present(target_frame, ['textarea[name*="cover" i]', 'textarea[name*="comments" i]', 'textarea'], req.coverLetter):
                 filled += 1
 
             logs.append(f"Filled {filled} text fields")
 
             if tmp_path:
                 try:
-                    file_input = page.locator('input[type="file"]').first
+                    file_input = target_frame.locator('input[type="file"]').first
                     if await file_input.count() > 0:
                         await file_input.set_input_files(tmp_path)
+                        filled += 1
                         logs.append("Uploaded resume file")
                 except Exception as e:
                     logs.append(f"Resume file upload skipped: {e}")
