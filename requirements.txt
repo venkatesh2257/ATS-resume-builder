@@ -1,0 +1,10 @@
+streamlit
+fastapi
+uvicorn
+python-multipart
+pypdf
+python-docx
+reportlab
+pydantic
+python-dotenv
+httpx
