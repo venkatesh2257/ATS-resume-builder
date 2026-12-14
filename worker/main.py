@@ -1,0 +1,157 @@
+import base64
+import os
+import tempfile
+from typing import Any, Dict, Optional
+
+from fastapi import FastAPI, Header, HTTPException
+from playwright.async_api import async_playwright
+from pydantic import BaseModel
+
+app = FastAPI(title="AutoApply Open Playwright Worker")
+
+WORKER_SECRET = os.getenv("WORKER_SECRET", "")
+
+
+class ApplyRequest(BaseModel):
+    applicationId: str
+    platform: str
+    applyUrl: str
+    company: str
+    title: str
+    dryRun: bool = False
+    profile: Dict[str, Any]
+    coverLetter: str = ""
+    resumeFileName: str = "resume.pdf"
+    resumeBase64: str = ""
+
+
+@app.get("/health")
+async def health():
+    return {"ok": True, "service": "playwright-worker"}
+
+
+async def _fill_if_present(page, selectors: list[str], value: str) -> bool:
+    if not value:
+        return False
+    for sel in selectors:
+        try:
+            loc = page.locator(sel).first
+            if await loc.count() > 0 and await loc.is_visible():
+                await loc.fill(value)
+                return True
+        except Exception:
+            continue
+    return False
+
+
+@app.post("/apply")
+async def apply_to_job(
+    req: ApplyRequest,
+    x_worker_secret: Optional[str] = Header(default=None),
+):
+    if WORKER_SECRET and x_worker_secret != WORKER_SECRET:
+        raise HTTPException(status_code=401, detail="Invalid worker secret")
+
+    logs: list[str] = []
+    full_name = str(req.profile.get("fullName", "")).strip()
+    parts = full_name.split(" ", 1)
+    first_name = parts[0] if parts else ""
+    last_name = parts[1] if len(parts) > 1 else ""
+
+    email = str(req.profile.get("email", ""))
+    phone = str(req.profile.get("phone", ""))
+    linkedin = str(req.profile.get("linkedinUrl", ""))
+    github = str(req.profile.get("githubUrl", ""))
+
+    tmp_path: Optional[str] = None
+    if req.resumeBase64:
+        suffix = os.path.splitext(req.resumeFileName)[1] or ".pdf"
+        fd, tmp_path = tempfile.mkstemp(suffix=suffix)
+        with os.fdopen(fd, "wb") as f:
+            f.write(base64.b64decode(req.resumeBase64))
+
+    try:
+        async with async_playwright() as p:
+            browser = await p.chromium.launch(headless=True)
+            context = await browser.new_context()
+            page = await context.new_page()
+            await page.goto(req.applyUrl, wait_until="domcontentloaded", timeout=25000)
+            await page.wait_for_timeout(1500)
+            logs.append(f"Opened {req.applyUrl}")
+
+            # Respect anti-bot / CAPTCHA gates — never bypass
+            content_lower = (await page.content()).lower()
+            if any(k in content_lower for k in ["g-recaptcha", "hcaptcha", "cf-turnstile", "verify you are human"]):
+                await browser.close()
+                return {
+                    "status": "needs_review",
+                    "reason": "CAPTCHA / human verification detected on employer form. Please submit manually via Open Form.",
+                    "log": "\n".join(logs),
+                }
+
+            filled = 0
+            if await _fill_if_present(page, ['input[name="first_name"]', 'input[id*="first_name"]', 'input[autocomplete="given-name"]'], first_name):
+                filled += 1
+            if await _fill_if_present(page, ['input[name="last_name"]', 'input[id*="last_name"]', 'input[autocomplete="family-name"]'], last_name):
+                filled += 1
+            if await _fill_if_present(page, ['input[name="name"]', 'input[placeholder*="Full name" i]'], full_name):
+                filled += 1
+            if await _fill_if_present(page, ['input[type="email"]', 'input[name*="email" i]'], email):
+                filled += 1
+            if await _fill_if_present(page, ['input[type="tel"]', 'input[name*="phone" i]'], phone):
+                filled += 1
+            if await _fill_if_present(page, ['input[name*="linkedin" i]', 'input[placeholder*="LinkedIn" i]'], linkedin):
+                filled += 1
+            if await _fill_if_present(page, ['input[name*="github" i]', 'input[placeholder*="GitHub" i]'], github):
+                filled += 1
+            if await _fill_if_present(page, ['textarea[name*="cover" i]', 'textarea[name*="comments" i]'], req.coverLetter):
+                filled += 1
+
+            logs.append(f"Filled {filled} text fields")
+
+            if tmp_path:
+                try:
+                    file_input = page.locator('input[type="file"]').first
+                    if await file_input.count() > 0:
+                        await file_input.set_input_files(tmp_path)
+                        logs.append("Uploaded resume file")
+                except Exception as e:
+                    logs.append(f"Resume file upload skipped: {e}")
+
+            if req.dryRun:
+                await browser.close()
+                return {
+                    "status": "needs_review",
+                    "reason": f"Dry-run completed ({filled} fields filled). Disable Dry-Run in Settings for live submission.",
+                    "log": "\n".join(logs),
+                }
+
+            # Attempt submit if standard ATS form and fields were filled
+            if filled >= 2:
+                submit_btn = page.locator('button[type="submit"], input[type="submit"]').first
+                if await submit_btn.count() > 0 and await submit_btn.is_visible():
+                    await submit_btn.click()
+                    await page.wait_for_timeout(2500)
+                    logs.append("Clicked submit button")
+                    await browser.close()
+                    return {
+                        "status": "applied",
+                        "reason": f"Autonomously filled {filled} fields and submitted on {req.platform}.",
+                        "log": "\n".join(logs),
+                    }
+
+            await browser.close()
+            return {
+                "status": "needs_review",
+                "reason": f"Filled {filled} fields; custom screening questions require quick manual review.",
+                "log": "\n".join(logs),
+            }
+    except Exception as exc:
+        return {
+            "status": "needs_review",
+            "reason": f"Playwright navigation error: {exc}",
+            "log": "\n".join(logs),
+        }
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            os.remove(tmp_path)
