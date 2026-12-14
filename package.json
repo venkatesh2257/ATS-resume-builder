@@ -14,6 +14,7 @@
   },
   "dependencies": {
     "@auth/drizzle-adapter": "^1.7.4",
+    "@tailwindcss/postcss": "^4.0.9",
     "drizzle-orm": "^0.38.4",
     "lucide-react": "^0.475.0",
     "mammoth": "^1.8.0",
@@ -22,16 +23,15 @@
     "postgres": "^3.4.5",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
+    "tailwindcss": "^4.0.9",
+    "typescript": "^5.7.3",
     "unpdf": "^0.12.1",
     "zod": "^3.24.2"
   },
   "devDependencies": {
-    "@tailwindcss/postcss": "^4.0.9",
     "@types/node": "^22.13.5",
     "@types/react": "^19.0.10",
     "@types/react-dom": "^19.0.4",
-    "drizzle-kit": "^0.30.4",
-    "tailwindcss": "^4.0.9",
-    "typescript": "^5.7.3"
+    "drizzle-kit": "^0.30.4"
   }
 }
