@@ -185,6 +185,7 @@ async def apply_to_job(
                     'button[type="submit"]',
                     'input[type="submit"]',
                     'button:has-text("Submit Application")',
+                    'button:has-text("Submit application")',
                     'button:has-text("Submit")',
                     'button:has-text("Send Application")',
                 ]:
@@ -192,12 +193,44 @@ async def apply_to_job(
                         submit_btn = target_frame.locator(sub_sel).first
                         if await submit_btn.count() > 0 and await submit_btn.is_visible():
                             await submit_btn.click()
-                            await page.wait_for_timeout(2500)
+                            await page.wait_for_timeout(3500)
                             logs.append(f"Clicked submit button: {sub_sel}")
+
+                            post_text = (await target_frame.inner_text("body")).lower()
+                            post_url = page.url.lower()
+                            confirmed = any(
+                                phrase in post_text or phrase in post_url
+                                for phrase in [
+                                    "thank you for applying",
+                                    "application has been submitted",
+                                    "application submitted",
+                                    "we have received your application",
+                                    "application received",
+                                    "thanks for applying",
+                                    "confirmation",
+                                ]
+                            )
+                            has_validation_err = any(
+                                err in post_text
+                                for err in [
+                                    "this field is required",
+                                    "is required",
+                                    "please complete",
+                                    "required field",
+                                    "verify you are human",
+                                ]
+                            )
+
                             await browser.close()
+                            if confirmed and not has_validation_err:
+                                return {
+                                    "status": "applied",
+                                    "reason": f"Confirmed submitted on {req.platform} ({filled} fields filled).",
+                                    "log": "\n".join(logs),
+                                }
                             return {
-                                "status": "applied",
-                                "reason": f"Autonomously filled {filled} fields and submitted on {req.platform}.",
+                                "status": "needs_review",
+                                "reason": f"Filled {filled} fields and clicked submit, but employer form requires additional required questions or verification. Please finish via Open Form.",
                                 "log": "\n".join(logs),
                             }
                     except Exception:
