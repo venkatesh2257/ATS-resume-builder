@@ -16,7 +16,10 @@ export const users = pgTable("user", {
     .$defaultFn(() => crypto.randomUUID()),
   name: text("name"),
   email: text("email").unique(),
+  passwordHash: text("password_hash"),
   emailVerified: timestamp("emailVerified", { mode: "date" }),
+  verificationToken: text("verification_token"),
+  verificationExpires: timestamp("verification_expires", { mode: "date" }),
   image: text("image"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });

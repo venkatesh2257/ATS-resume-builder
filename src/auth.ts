@@ -1,4 +1,4 @@
-import NextAuth from "next-auth";
+import NextAuth, { CredentialsSignin } from "next-auth";
 import Google from "next-auth/providers/google";
 import GitHub from "next-auth/providers/github";
 import LinkedIn from "next-auth/providers/linkedin";
@@ -6,6 +6,15 @@ import Credentials from "next-auth/providers/credentials";
 import { DrizzleAdapter } from "@auth/drizzle-adapter";
 import { db, isDbConfigured } from "@/db";
 import { accounts, sessions, users, verificationTokens } from "@/db/schema";
+import { verifyPassword } from "@/lib/password";
+
+class UnverifiedEmailError extends CredentialsSignin {
+  code = "unverified_email";
+}
+
+class InvalidCredentialsError extends CredentialsSignin {
+  code = "invalid_credentials";
+}
 
 const providers = [];
 
@@ -39,33 +48,45 @@ if (process.env.AUTH_LINKEDIN_ID && process.env.AUTH_LINKEDIN_SECRET) {
   );
 }
 
-// Always keep a lightweight open-access email sign-in fallback if OAuth keys aren't configured yet
 providers.push(
   Credentials({
-    id: "guest-email",
-    name: "Quick Email Sign-In",
+    id: "credentials",
+    name: "Email and Password",
     credentials: {
-      email: { label: "Email", type: "email", placeholder: "you@example.com" },
-      name: { label: "Full Name", type: "text", placeholder: "Your Name" },
+      email: { label: "Email", type: "email" },
+      password: { label: "Password", type: "password" },
     },
     async authorize(credentials) {
       const email = typeof credentials?.email === "string" ? credentials.email.trim().toLowerCase() : "";
-      const name = typeof credentials?.name === "string" ? credentials.name.trim() : "Job Seeker";
-      if (!email || !email.includes("@")) return null;
+      const password = typeof credentials?.password === "string" ? credentials.password : "";
 
-      if (isDbConfigured && db) {
-        const existing = await db.query.users.findFirst({
-          where: (u, { eq }) => eq(u.email, email),
-        });
-        if (existing) return existing;
-        const [created] = await db
-          .insert(users)
-          .values({ email, name: name || email.split("@")[0] })
-          .returning();
-        return created;
+      if (!email || !password || !isDbConfigured || !db) {
+        throw new InvalidCredentialsError();
       }
 
-      return { id: email, email, name: name || email.split("@")[0] };
+      const user = await db.query.users.findFirst({
+        where: (u, { eq }) => eq(u.email, email),
+      });
+
+      if (!user || !user.passwordHash) {
+        throw new InvalidCredentialsError();
+      }
+
+      if (!user.emailVerified) {
+        throw new UnverifiedEmailError();
+      }
+
+      const valid = verifyPassword(password, user.passwordHash);
+      if (!valid) {
+        throw new InvalidCredentialsError();
+      }
+
+      return {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        image: user.image,
+      };
     },
   })
 );

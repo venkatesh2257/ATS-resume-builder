@@ -1,11 +1,13 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
+import { AuthError } from "next-auth";
 import { auth, signIn } from "@/auth";
 import { Sparkles, ShieldCheck, Rocket } from "lucide-react";
 
 export default async function LoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ notice?: string }>;
+  searchParams: Promise<{ notice?: string; error?: string; success?: string; code?: string }>;
 }) {
   const session = await auth();
   if (session?.user) {
@@ -17,18 +19,37 @@ export default async function LoginPage({
   const hasGithub = Boolean(process.env.AUTH_GITHUB_ID && process.env.AUTH_GITHUB_SECRET);
   const hasLinkedIn = Boolean(process.env.AUTH_LINKEDIN_ID && process.env.AUTH_LINKEDIN_SECRET);
 
+  const errorMessage =
+    params.code === "unverified_email"
+      ? "Please verify your email address before signing in."
+      : params.code === "invalid_credentials"
+      ? "Invalid email or password."
+      : params.error;
+
   return (
     <div className="min-h-screen flex items-center justify-center bg-zinc-950 px-4 py-12">
-      <div className="w-full max-w-md space-y-7 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-8 shadow-2xl backdrop-blur">
+      <div className="w-full max-w-md space-y-6 rounded-2xl border border-zinc-800 bg-zinc-900/70 p-8 shadow-2xl backdrop-blur">
         <div className="text-center space-y-2">
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
             <Rocket className="h-6 w-6" />
           </div>
           <h1 className="text-2xl font-bold tracking-tight text-white">AutoApply Open</h1>
           <p className="text-sm text-zinc-400">
-            Upload your resume once. Search 100% real job boards and apply autonomously.
+            Sign in to search 100% real job boards and apply autonomously.
           </p>
         </div>
+
+        {params.success && (
+          <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-200">
+            {params.success}
+          </div>
+        )}
+
+        {errorMessage && (
+          <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-xs text-red-200">
+            {errorMessage}
+          </div>
+        )}
 
         {params.notice && (
           <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
@@ -41,7 +62,7 @@ export default async function LoginPage({
             action={async () => {
               "use server";
               if (!hasGoogle) {
-                redirect("/login?notice=Google+OAuth+keys+not+added+yet.+Please+use+Email+Sign-In+below.");
+                redirect("/login?notice=Google+OAuth+keys+not+added+yet.+Please+sign+in+or+register+with+Email+and+Password+below.");
               }
               await signIn("google", { redirectTo: "/" });
             }}
@@ -51,22 +72,10 @@ export default async function LoginPage({
               className="flex w-full items-center justify-center gap-3 rounded-xl border border-zinc-700 bg-white px-4 py-3 text-sm font-semibold text-zinc-900 transition hover:bg-zinc-100 cursor-pointer"
             >
               <svg className="h-4 w-4" viewBox="0 0 24 24">
-                <path
-                  fill="#4285F4"
-                  d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
-                />
-                <path
-                  fill="#34A853"
-                  d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
-                />
-                <path
-                  fill="#FBBC05"
-                  d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
-                />
-                <path
-                  fill="#EA4335"
-                  d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
-                />
+                <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z" />
+                <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z" />
+                <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z" />
+                <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z" />
               </svg>
               Continue with Google
             </button>
@@ -76,7 +85,7 @@ export default async function LoginPage({
             action={async () => {
               "use server";
               if (!hasGithub) {
-                redirect("/login?notice=GitHub+OAuth+keys+not+added+yet.+Please+use+Email+Sign-In+below.");
+                redirect("/login?notice=GitHub+OAuth+keys+not+added+yet.+Please+sign+in+or+register+with+Email+and+Password+below.");
               }
               await signIn("github", { redirectTo: "/" });
             }}
@@ -96,7 +105,7 @@ export default async function LoginPage({
             action={async () => {
               "use server";
               if (!hasLinkedIn) {
-                redirect("/login?notice=LinkedIn+OAuth+keys+not+added+yet.+Please+use+Email+Sign-In+below.");
+                redirect("/login?notice=LinkedIn+OAuth+keys+not+added+yet.+Please+sign+in+or+register+with+Email+and+Password+below.");
               }
               await signIn("linkedin", { redirectTo: "/" });
             }}
@@ -117,28 +126,29 @@ export default async function LoginPage({
               <div className="w-full border-t border-zinc-800" />
             </div>
             <div className="relative flex justify-center text-xs uppercase">
-              <span className="bg-zinc-900 px-2 text-zinc-500">Or continue with email</span>
+              <span className="bg-zinc-900 px-2 text-zinc-500">Or sign in with email & password</span>
             </div>
           </div>
 
           <form
             action={async (formData) => {
               "use server";
-              await signIn("guest-email", {
-                email: formData.get("email"),
-                name: formData.get("name"),
-                redirectTo: "/",
-              });
+              try {
+                await signIn("credentials", {
+                  email: formData.get("email"),
+                  password: formData.get("password"),
+                  redirectTo: "/",
+                });
+              } catch (err) {
+                if (err instanceof AuthError) {
+                  const code = (err as { code?: string }).code || "invalid_credentials";
+                  redirect(`/login?code=${encodeURIComponent(code)}`);
+                }
+                throw err;
+              }
             }}
             className="space-y-3"
           >
-            <input
-              name="name"
-              type="text"
-              placeholder="Full Name (e.g. Venkatesh M)"
-              required
-              className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:border-emerald-500 focus:outline-none"
-            />
             <input
               name="email"
               type="email"
@@ -146,21 +156,35 @@ export default async function LoginPage({
               required
               className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:border-emerald-500 focus:outline-none"
             />
+            <input
+              name="password"
+              type="password"
+              placeholder="Password"
+              required
+              className="w-full rounded-xl border border-zinc-800 bg-zinc-950 px-3.5 py-2.5 text-sm text-white placeholder-zinc-500 focus:border-emerald-500 focus:outline-none"
+            />
             <button
               type="submit"
               className="w-full rounded-xl bg-emerald-500 px-4 py-3 text-sm font-semibold text-zinc-950 transition hover:bg-emerald-400 cursor-pointer"
             >
-              Continue to Workspace
+              Sign In
             </button>
           </form>
         </div>
 
-        <div className="flex items-center justify-between pt-2 text-xs text-zinc-500">
+        <div className="text-center text-xs text-zinc-400">
+          New here?{" "}
+          <Link href="/register" className="font-semibold text-emerald-400 hover:underline">
+            Create an account & verify email
+          </Link>
+        </div>
+
+        <div className="flex items-center justify-between pt-1 text-xs text-zinc-500">
           <span className="flex items-center gap-1">
-            <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" /> 100% Open Source
+            <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" /> Verified Accounts Only
           </span>
           <span className="flex items-center gap-1">
-            <Sparkles className="h-3.5 w-3.5 text-emerald-500" /> Free Forever Stack
+            <Sparkles className="h-3.5 w-3.5 text-emerald-500" /> Enterprise Ready
           </span>
         </div>
       </div>
