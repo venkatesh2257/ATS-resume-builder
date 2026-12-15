@@ -5,6 +5,8 @@ import { db, isDbConfigured } from "@/db";
 import { applications, jobs } from "@/db/schema";
 import { getActiveResume, updateApplicationStatus } from "@/lib/store";
 
+export const maxDuration = 60;
+
 export async function PATCH(
   req: Request,
   context: { params: Promise<{ id: string }> }

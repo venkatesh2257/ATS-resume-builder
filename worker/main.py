@@ -94,17 +94,36 @@ async def apply_to_job(
                 for apply_sel in [
                     'a:has-text("Apply for this job")',
                     'a:has-text("Apply Now")',
+                    'a:has-text("Apply for position")',
+                    'a:has-text("Jetzt bewerben")',
+                    'a:has-text("Bewerben")',
                     'button:has-text("Apply for this job")',
                     'button:has-text("Apply Now")',
+                    'button:has-text("Jetzt bewerben")',
+                    'button:has-text("Bewerben")',
                     'a:has-text("Apply")',
                     'button:has-text("Apply")',
                 ]:
                     try:
                         btn = page.locator(apply_sel).first
                         if await btn.count() > 0 and await btn.is_visible():
-                            await btn.click()
-                            await page.wait_for_timeout(2000)
-                            logs.append(f"Clicked apply link/button: {apply_sel}")
+                            href = await btn.get_attribute("href")
+                            if href and href.startswith("mailto:"):
+                                await browser.close()
+                                return {
+                                    "status": "needs_review",
+                                    "reason": f"Employer accepts email applications only ({href}). Please apply via Open Form.",
+                                    "log": "\n".join(logs),
+                                }
+                            target_attr = await btn.get_attribute("target")
+                            if target_attr == "_blank" and href and href.startswith("http"):
+                                await page.goto(href, wait_until="domcontentloaded", timeout=25000)
+                                await page.wait_for_timeout(1500)
+                                logs.append(f"Followed external apply link: {href}")
+                            else:
+                                await btn.click()
+                                await page.wait_for_timeout(2000)
+                                logs.append(f"Clicked apply link/button: {apply_sel}")
                             break
                     except Exception:
                         continue
@@ -180,12 +199,14 @@ async def apply_to_job(
                 }
 
             # Attempt submit if standard ATS form and fields were filled
-            if filled >= 2:
+            if filled >= 1:
                 for sub_sel in [
                     'button[type="submit"]',
                     'input[type="submit"]',
                     'button:has-text("Submit Application")',
                     'button:has-text("Submit application")',
+                    'button:has-text("Bewerbung absenden")',
+                    'button:has-text("Absenden")',
                     'button:has-text("Submit")',
                     'button:has-text("Send Application")',
                 ]:

@@ -99,7 +99,9 @@ export default function DashboardClient({
     remoteOnly: false,
     dryRun: false,
   });
-  const [applying, setApplying] = useState(false);
+  const [bulkRunning, setBulkRunning] = useState(false);
+  const [submittingId, setSubmittingId] = useState<string | null>(null);
+  const applying = bulkRunning || submittingId !== null;
   const [banner, setBanner] = useState<{ type: "ok" | "err"; text: string } | null>(null);
   const [activeTab, setActiveTab] = useState<"jobs" | "applications" | "settings">("jobs");
   const [appFilter, setAppFilter] = useState<"all" | "needs_review" | "applied" | "skipped">("all");
@@ -172,7 +174,7 @@ export default function DashboardClient({
 
   async function handleAutoApply(targetJobs: DiscoveredJob[]) {
     if (targetJobs.length === 0) return;
-    setApplying(true);
+    setBulkRunning(true);
     setBanner(null);
     try {
       const res = await fetch("/api/applications", {
@@ -191,7 +193,7 @@ export default function DashboardClient({
     } catch (err) {
       setBanner({ type: "err", text: err instanceof Error ? err.message : "Auto-apply failed" });
     } finally {
-      setApplying(false);
+      setBulkRunning(false);
     }
   }
 
@@ -206,7 +208,7 @@ export default function DashboardClient({
   }
 
   async function handleApplicationAction(id: string, action: "mark_applied" | "skip" | "approve_submit") {
-    setApplying(true);
+    setSubmittingId(id);
     setBanner(null);
     try {
       const res = await fetch(`/api/applications/${id}`, {
@@ -214,11 +216,17 @@ export default function DashboardClient({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Action failed");
+      const rawText = await res.text();
+      let data: { error?: string; status?: string; reason?: string } = {};
+      try {
+        data = JSON.parse(rawText);
+      } catch {
+        data = { error: rawText.slice(0, 140) || `HTTP ${res.status}` };
+      }
+      if (!res.ok) throw new Error(data.error || `Action failed (HTTP ${res.status})`);
       await loadInitial();
       setBanner({
-        type: "ok",
+        type: data.status === "applied" || action !== "approve_submit" ? "ok" : "err",
         text:
           action === "mark_applied"
             ? "Marked application as Applied."
@@ -229,40 +237,50 @@ export default function DashboardClient({
     } catch (err) {
       setBanner({ type: "err", text: err instanceof Error ? err.message : "Action failed" });
     } finally {
-      setApplying(false);
+      setSubmittingId(null);
     }
   }
 
   async function handleBulkReviewAction(action: "mark_applied" | "skip" | "approve_submit") {
     const pending = applications.filter((a) => a.status === "needs_review" || a.status === "queued");
     if (pending.length === 0) return;
-    setApplying(true);
+    setBulkRunning(true);
     setBanner(null);
     let appliedCount = 0;
     let reviewCount = 0;
+    let errorCount = 0;
+    let lastError = "";
     try {
       for (const app of pending) {
+        setSubmittingId(app.id);
         const res = await fetch(`/api/applications/${app.id}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ action }),
         });
         if (res.ok) {
-          const d = await res.json();
+          const d = await res.json().catch(() => ({}));
           if (d.status === "applied") appliedCount++;
           else reviewCount++;
+        } else {
+          errorCount++;
+          const errTxt = await res.text().catch(() => "");
+          lastError = errTxt.slice(0, 100) || `HTTP ${res.status}`;
         }
       }
       await loadInitial();
       setBanner({
-        type: "ok",
+        type: errorCount > 0 && appliedCount === 0 ? "err" : "ok",
         text:
           action === "approve_submit"
-            ? `Bulk run finished: ${appliedCount} submitted, ${reviewCount} still need manual review.`
+            ? `Bulk run finished: ${appliedCount} submitted, ${reviewCount} need manual review${errorCount ? `, ${errorCount} failed (${lastError})` : ""}.`
             : `Updated ${pending.length} application(s).`,
       });
+    } catch (err) {
+      setBanner({ type: "err", text: err instanceof Error ? err.message : "Bulk action failed" });
     } finally {
-      setApplying(false);
+      setBulkRunning(false);
+      setSubmittingId(null);
     }
   }
 
@@ -305,10 +323,10 @@ export default function DashboardClient({
       <main className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6">
         {banner && (
           <div
-            className={`flex items-center gap-2.5 rounded-xl border px-4 py-3 text-sm ${
+            className={`sticky top-16 z-30 flex items-center gap-2.5 rounded-xl border px-4 py-3 text-sm shadow-lg backdrop-blur ${
               banner.type === "ok"
-                ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-                : "border-red-500/30 bg-red-500/10 text-red-300"
+                ? "border-emerald-500/40 bg-emerald-950/90 text-emerald-200"
+                : "border-red-500/40 bg-red-950/90 text-red-200"
             }`}
           >
             {banner.type === "ok" ? <CheckCircle2 className="h-4 w-4 shrink-0" /> : <AlertCircle className="h-4 w-4 shrink-0" />}
@@ -613,21 +631,21 @@ export default function DashboardClient({
                         <>
                           <button
                             onClick={() => handleApplicationAction(app.id, "approve_submit")}
-                            disabled={applying}
+                            disabled={bulkRunning || submittingId === app.id}
                             className="rounded-lg bg-emerald-500 px-2.5 py-1 text-xs font-semibold text-zinc-950 hover:bg-emerald-400 disabled:opacity-40 cursor-pointer"
                           >
-                            Submit This Job
+                            {submittingId === app.id ? "Submitting..." : "Submit This Job"}
                           </button>
                           <button
                             onClick={() => handleApplicationAction(app.id, "mark_applied")}
-                            disabled={applying}
+                            disabled={bulkRunning || submittingId === app.id}
                             className="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-xs font-medium text-emerald-300 hover:bg-emerald-500/20 disabled:opacity-40 cursor-pointer"
                           >
                             Mark Applied
                           </button>
                           <button
                             onClick={() => handleApplicationAction(app.id, "skip")}
-                            disabled={applying}
+                            disabled={bulkRunning || submittingId === app.id}
                             className="rounded-lg border border-zinc-700 px-2.5 py-1 text-xs font-medium text-zinc-400 hover:bg-zinc-800 disabled:opacity-40 cursor-pointer"
                           >
                             Skip
