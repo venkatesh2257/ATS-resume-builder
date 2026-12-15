@@ -110,6 +110,16 @@ export default function DashboardClient({
     void loadInitial();
   }, []);
 
+  // Auto-poll every 3s while any application is actively being submitted by the worker
+  useEffect(() => {
+    const hasApplying = applications.some((a) => a.status === "applying");
+    if (!hasApplying) return;
+    const timer = setInterval(() => {
+      void loadInitial();
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [applications]);
+
   async function loadInitial() {
     const [resResume, resApps] = await Promise.all([fetch("/api/resume"), fetch("/api/applications")]);
     if (resResume.ok) {
@@ -620,12 +630,14 @@ export default function DashboardClient({
                         className={`rounded-full px-2.5 py-0.5 text-xs font-semibold uppercase ${
                           app.status === "applied"
                             ? "bg-emerald-500/20 text-emerald-300"
+                            : app.status === "applying"
+                            ? "bg-sky-500/20 text-sky-300 animate-pulse"
                             : app.status === "needs_review"
                             ? "bg-amber-500/20 text-amber-300"
                             : "bg-zinc-800 text-zinc-300"
                         }`}
                       >
-                        {app.status}
+                        {app.status === "applying" ? "applying..." : app.status}
                       </span>
                       {(app.status === "needs_review" || app.status === "queued") && (
                         <>

@@ -1,9 +1,12 @@
+import asyncio
 import base64
+import json
 import os
 import tempfile
+import urllib.request
 from typing import Any, Dict, Optional
 
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import BackgroundTasks, FastAPI, Header, HTTPException
 from playwright.async_api import async_playwright
 from pydantic import BaseModel
 
@@ -14,6 +17,7 @@ WORKER_SECRET = os.getenv("WORKER_SECRET", "")
 
 class ApplyRequest(BaseModel):
     applicationId: str
+    userId: str = ""
     platform: str
     applyUrl: str
     company: str
@@ -23,6 +27,7 @@ class ApplyRequest(BaseModel):
     coverLetter: str = ""
     resumeFileName: str = "resume.pdf"
     resumeBase64: str = ""
+    callbackUrl: str = ""
 
 
 @app.get("/health")
@@ -44,13 +49,7 @@ async def _fill_if_present(page, selectors: list[str], value: str) -> bool:
     return False
 
 
-@app.post("/apply")
-async def apply_to_job(
-    req: ApplyRequest,
-    x_worker_secret: Optional[str] = Header(default=None),
-):
-    if WORKER_SECRET and x_worker_secret != WORKER_SECRET:
-        raise HTTPException(status_code=401, detail="Invalid worker secret")
+async def _run_playwright_apply(req: ApplyRequest) -> Dict[str, Any]:
 
     logs: list[str] = []
     full_name = str(req.profile.get("fullName", "")).strip()
@@ -137,22 +136,31 @@ async def apply_to_job(
                     break
 
             filled = 0
+            filled_names: list[str] = []
             if await _fill_if_present(target_frame, ['input[name="first_name"]', 'input[id*="first_name"]', 'input[autocomplete="given-name"]', 'input[placeholder*="First" i]', 'input[name*="vorname" i]'], first_name):
                 filled += 1
+                filled_names.append("first_name")
             if await _fill_if_present(target_frame, ['input[name="last_name"]', 'input[id*="last_name"]', 'input[autocomplete="family-name"]', 'input[placeholder*="Last" i]', 'input[name*="nachname" i]'], last_name):
                 filled += 1
+                filled_names.append("last_name")
             if await _fill_if_present(target_frame, ['input[name="name"]', 'input[placeholder*="Full name" i]', 'input[placeholder*="Your name" i]', 'input[name*="full_name" i]', 'input[name*="nome" i]'], full_name):
                 filled += 1
+                filled_names.append("full_name")
             if await _fill_if_present(target_frame, ['input[type="email"]', 'input[name*="email" i]', 'input[placeholder*="Email" i]', 'input[placeholder*="E-Mail" i]'], email):
                 filled += 1
+                filled_names.append("email")
             if await _fill_if_present(target_frame, ['input[type="tel"]', 'input[name*="phone" i]', 'input[placeholder*="Phone" i]', 'input[name*="telefon" i]', 'input[name*="telefone" i]'], phone):
                 filled += 1
+                filled_names.append("phone")
             if await _fill_if_present(target_frame, ['input[name*="linkedin" i]', 'input[placeholder*="LinkedIn" i]'], linkedin):
                 filled += 1
+                filled_names.append("linkedin")
             if await _fill_if_present(target_frame, ['input[name*="github" i]', 'input[placeholder*="GitHub" i]'], github):
                 filled += 1
-            if await _fill_if_present(target_frame, ['textarea[name*="cover" i]', 'textarea[name*="comments" i]', 'textarea'], req.coverLetter):
+                filled_names.append("github")
+            if await _fill_if_present(target_frame, ['textarea[name*="cover" i]', 'textarea[name*="letter" i]', 'textarea[name*="comments" i]', 'textarea[placeholder*="cover" i]'], req.coverLetter):
                 filled += 1
+                filled_names.append("cover_letter")
 
             # Fallback: label-based matching for any remaining visible text/email/tel inputs
             if filled < 2:
@@ -178,7 +186,7 @@ async def apply_to_job(
                         except Exception:
                             continue
 
-            logs.append(f"Filled {filled} text fields")
+            logs.append(f"Filled {filled} text fields ({', '.join(filled_names) or 'none'})")
 
             if tmp_path:
                 try:
@@ -186,9 +194,23 @@ async def apply_to_job(
                     if await file_input.count() > 0:
                         await file_input.set_input_files(tmp_path)
                         filled += 1
+                        filled_names.append("resume")
                         logs.append("Uploaded resume file")
                 except Exception as e:
                     logs.append(f"Resume file upload skipped: {e}")
+
+            # Auto-check required consent/GDPR checkboxes on application forms
+            if filled >= 1:
+                try:
+                    req_boxes = target_frame.locator('input[type="checkbox"][required]')
+                    cnt = await req_boxes.count()
+                    for i in range(min(cnt, 5)):
+                        box = req_boxes.nth(i)
+                        if await box.is_visible() and not await box.is_checked():
+                            await box.check()
+                            logs.append("Checked required consent checkbox")
+                except Exception:
+                    pass
 
             if req.dryRun:
                 await browser.close()
@@ -283,3 +305,51 @@ async def apply_to_job(
     finally:
         if tmp_path and os.path.exists(tmp_path):
             os.remove(tmp_path)
+
+
+def _post_callback(callback_url: str, payload: Dict[str, Any]):
+    if not callback_url:
+        return
+    data = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(
+        callback_url,
+        data=data,
+        headers={
+            "Content-Type": "application/json",
+            "X-Worker-Secret": WORKER_SECRET,
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        resp.read()
+
+
+async def _apply_async_and_callback(req: ApplyRequest):
+    result = await _run_playwright_apply(req)
+    result["userId"] = req.userId
+    try:
+        await asyncio.to_thread(_post_callback, req.callbackUrl, result)
+    except Exception:
+        pass
+
+
+@app.post("/apply")
+async def apply_to_job(
+    req: ApplyRequest,
+    x_worker_secret: Optional[str] = Header(default=None),
+):
+    if WORKER_SECRET and x_worker_secret != WORKER_SECRET:
+        raise HTTPException(status_code=401, detail="Invalid worker secret")
+    return await _run_playwright_apply(req)
+
+
+@app.post("/apply-async")
+async def apply_to_job_async(
+    req: ApplyRequest,
+    background_tasks: BackgroundTasks,
+    x_worker_secret: Optional[str] = Header(default=None),
+):
+    if WORKER_SECRET and x_worker_secret != WORKER_SECRET:
+        raise HTTPException(status_code=401, detail="Invalid worker secret")
+    background_tasks.add_task(_apply_async_and_callback, req)
+    return {"ok": True, "status": "applying"}

@@ -77,24 +77,58 @@ export async function PATCH(
   }
 
   try {
+    const origin = process.env.NEXTAUTH_URL || new URL(req.url).origin;
+    const callbackUrl = `${origin.replace(/\/$/, "")}/api/applications/${id}/callback`;
+    const payload = {
+      applicationId: id,
+      userId: session.user.id,
+      platform,
+      applyUrl,
+      company,
+      title,
+      dryRun: false,
+      profile: resume.profile,
+      coverLetter,
+      resumeFileName: resume.fileName,
+      resumeBase64: resume.fileBase64,
+      callbackUrl,
+    };
+
+    // Prefer non-blocking /apply-async so Vercel never hits serverless timeout
+    const asyncRes = await fetch(`${workerUrl}/apply-async`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Worker-Secret": process.env.WORKER_SECRET || "",
+      },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(15000),
+    });
+
+    if (asyncRes.ok) {
+      await updateApplicationStatus(id, session.user.id, {
+        status: "applying",
+        statusReason: "Worker is opening the form, filling your details, and submitting...",
+      });
+      return NextResponse.json({
+        ok: true,
+        status: "applying",
+        reason: "Worker started — status will update automatically in a few seconds.",
+      });
+    }
+
+    // Fallback to synchronous /apply if worker hasn't deployed /apply-async yet
+    if (asyncRes.status !== 404) {
+      return NextResponse.json({ error: `Worker returned HTTP ${asyncRes.status}` }, { status: 502 });
+    }
+
     const wRes = await fetch(`${workerUrl}/apply`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         "X-Worker-Secret": process.env.WORKER_SECRET || "",
       },
-      body: JSON.stringify({
-        applicationId: id,
-        platform,
-        applyUrl,
-        company,
-        title,
-        dryRun: false,
-        profile: resume.profile,
-        coverLetter,
-        resumeFileName: resume.fileName,
-        resumeBase64: resume.fileBase64,
-      }),
+      body: JSON.stringify(payload),
       signal: AbortSignal.timeout(45000),
     });
 
