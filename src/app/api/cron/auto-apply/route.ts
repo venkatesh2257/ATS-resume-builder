@@ -6,6 +6,8 @@ import { discoverRealJobs } from "@/lib/jobs/fetchers";
 import { generateTailoredCoverNote, scoreJobAgainstProfile } from "@/lib/resume-parser";
 import { createOrUpdateApplication, getActiveResume, upsertJobs } from "@/lib/store";
 
+export const maxDuration = 60;
+
 export async function GET(req: Request) {
   const authHeader = req.headers.get("authorization");
   if (process.env.CRON_SECRET && authHeader !== `Bearer ${process.env.CRON_SECRET}`) {

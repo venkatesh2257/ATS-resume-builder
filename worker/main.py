@@ -213,11 +213,19 @@ async def apply_to_job(
                     try:
                         submit_btn = target_frame.locator(sub_sel).first
                         if await submit_btn.count() > 0 and await submit_btn.is_visible():
+                            pre_url = page.url.lower()
                             await submit_btn.click()
-                            await page.wait_for_timeout(3500)
+                            await page.wait_for_timeout(4000)
                             logs.append(f"Clicked submit button: {sub_sel}")
 
-                            post_text = (await target_frame.inner_text("body")).lower()
+                            try:
+                                post_text = (await target_frame.inner_text("body")).lower()
+                            except Exception:
+                                try:
+                                    post_text = (await page.inner_text("body")).lower()
+                                except Exception:
+                                    post_text = ""
+
                             post_url = page.url.lower()
                             confirmed = any(
                                 phrase in post_text or phrase in post_url
@@ -228,9 +236,12 @@ async def apply_to_job(
                                     "we have received your application",
                                     "application received",
                                     "thanks for applying",
+                                    "successfully submitted",
                                     "confirmation",
+                                    "thank-you",
+                                    "thank_you",
                                 ]
-                            )
+                            ) or (post_url != pre_url and "thanks" in post_url)
                             has_validation_err = any(
                                 err in post_text
                                 for err in [

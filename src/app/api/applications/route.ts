@@ -10,6 +10,8 @@ import {
   upsertUserSettings,
 } from "@/lib/store";
 
+export const maxDuration = 60;
+
 export async function GET() {
   const session = await auth();
   if (!session?.user?.id) {
