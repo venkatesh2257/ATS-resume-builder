@@ -10,6 +10,12 @@ from fastapi import BackgroundTasks, FastAPI, Header, HTTPException
 from playwright.async_api import async_playwright
 from pydantic import BaseModel
 
+from linkedin_apply import (
+    connect_linkedin_browser,
+    is_linkedin_connected,
+    run_linkedin_easy_apply,
+)
+
 app = FastAPI(title="AutoApply Open Playwright Worker")
 
 WORKER_SECRET = os.getenv("WORKER_SECRET", "")
@@ -353,3 +359,45 @@ async def apply_to_job_async(
         raise HTTPException(status_code=401, detail="Invalid worker secret")
     background_tasks.add_task(_apply_async_and_callback, req)
     return {"ok": True, "status": "applying"}
+
+
+class LinkedInApplyRequest(BaseModel):
+    keywords: str = "Software Engineer"
+    location: str = ""
+    limit: int = 5
+    dryRun: bool = False
+    profile: Dict[str, Any] = {}
+    resumeFileName: str = "resume.pdf"
+    resumeBase64: str = ""
+
+
+@app.get("/linkedin/status")
+async def linkedin_status(x_worker_secret: Optional[str] = Header(default=None)):
+    if WORKER_SECRET and x_worker_secret != WORKER_SECRET:
+        raise HTTPException(status_code=401, detail="Invalid worker secret")
+    return {"connected": is_linkedin_connected()}
+
+
+@app.post("/linkedin/connect")
+async def linkedin_connect(x_worker_secret: Optional[str] = Header(default=None)):
+    if WORKER_SECRET and x_worker_secret != WORKER_SECRET:
+        raise HTTPException(status_code=401, detail="Invalid worker secret")
+    return await connect_linkedin_browser()
+
+
+@app.post("/linkedin/easy-apply")
+async def linkedin_easy_apply(
+    req: LinkedInApplyRequest,
+    x_worker_secret: Optional[str] = Header(default=None),
+):
+    if WORKER_SECRET and x_worker_secret != WORKER_SECRET:
+        raise HTTPException(status_code=401, detail="Invalid worker secret")
+    return await run_linkedin_easy_apply(
+        keywords=req.keywords,
+        location=req.location,
+        limit=req.limit,
+        dry_run=req.dryRun,
+        profile=req.profile,
+        resume_file_name=req.resumeFileName,
+        resume_base64=req.resumeBase64,
+    )

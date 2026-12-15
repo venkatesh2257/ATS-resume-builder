@@ -103,6 +103,9 @@ export default function DashboardClient({
   const [submittingId, setSubmittingId] = useState<string | null>(null);
   const applying = bulkRunning || submittingId !== null;
   const [banner, setBanner] = useState<{ type: "ok" | "err"; text: string } | null>(null);
+  const [linkedinConnected, setLinkedinConnected] = useState(false);
+  const [linkedinBusy, setLinkedinBusy] = useState<"connect" | "apply" | null>(null);
+  const [linkedinLocation, setLinkedinLocation] = useState("");
   const [activeTab, setActiveTab] = useState<"jobs" | "applications" | "settings">("jobs");
   const [appFilter, setAppFilter] = useState<"all" | "needs_review" | "applied" | "skipped">("all");
 
@@ -121,7 +124,11 @@ export default function DashboardClient({
   }, [applications]);
 
   async function loadInitial() {
-    const [resResume, resApps] = await Promise.all([fetch("/api/resume"), fetch("/api/applications")]);
+    const [resResume, resApps, resLi] = await Promise.all([
+      fetch("/api/resume"),
+      fetch("/api/applications"),
+      fetch("/api/linkedin"),
+    ]);
     if (resResume.ok) {
       const d = await resResume.json();
       if (d.resume) {
@@ -133,6 +140,62 @@ export default function DashboardClient({
       const d = await resApps.json();
       setApplications(d.applications || []);
       if (d.settings) setSettings(d.settings);
+    }
+    if (resLi.ok) {
+      const d = await resLi.json();
+      setLinkedinConnected(Boolean(d.connected));
+    }
+  }
+
+  async function handleConnectLinkedIn() {
+    setLinkedinBusy("connect");
+    setBanner({ type: "ok", text: "Opening LinkedIn login window — please sign in and reach your LinkedIn feed." });
+    try {
+      const res = await fetch("/api/linkedin", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "connect" }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to connect LinkedIn");
+      setLinkedinConnected(Boolean(data.connected));
+      setBanner({
+        type: data.connected ? "ok" : "err",
+        text: data.message || (data.connected ? "LinkedIn connected!" : "LinkedIn login not completed."),
+      });
+    } catch (err) {
+      setBanner({ type: "err", text: err instanceof Error ? err.message : "Failed to connect LinkedIn" });
+    } finally {
+      setLinkedinBusy(null);
+    }
+  }
+
+  async function handleRunLinkedInEasyApply() {
+    setLinkedinBusy("apply");
+    setBanner({ type: "ok", text: "Running LinkedIn Easy Apply in local browser — watch the Chromium window..." });
+    try {
+      const res = await fetch("/api/linkedin", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "apply",
+          keywords: roleQuery.trim() || profile?.targetRoles?.[0] || "Software Engineer",
+          location: linkedinLocation.trim(),
+          limit: settings.dailyLimit,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "LinkedIn Easy Apply failed");
+      await loadInitial();
+      setActiveTab("applications");
+      setBanner({
+        type: "ok",
+        text: `LinkedIn Easy Apply finished: ${data.appliedCount} applied, ${data.reviewCount} need manual review (out of ${data.total} jobs).`,
+      });
+    } catch (err) {
+      setBanner({ type: "err", text: err instanceof Error ? err.message : "LinkedIn Easy Apply failed" });
+    } finally {
+      setLinkedinBusy(null);
     }
   }
 
@@ -454,6 +517,46 @@ export default function DashboardClient({
             {applying ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4" />}
             Auto-Apply Top {Math.min(highMatchJobs.length, settings.dailyLimit)} Matches
           </button>
+        </div>
+
+        {/* LinkedIn Easy Apply Bar */}
+        <div className="flex flex-col gap-3 rounded-2xl border border-sky-500/30 bg-sky-950/20 p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="rounded-md bg-sky-500/20 px-2 py-0.5 text-xs font-bold text-sky-300">in</span>
+            <div>
+              <p className="text-sm font-semibold text-white">LinkedIn Easy Apply (Local Bot)</p>
+              <p className="text-xs text-zinc-400">
+                Status:{" "}
+                <span className={linkedinConnected ? "font-semibold text-emerald-400" : "font-semibold text-amber-400"}>
+                  {linkedinConnected ? "Connected" : "Not Connected"}
+                </span>
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="text"
+              value={linkedinLocation}
+              onChange={(e) => setLinkedinLocation(e.target.value)}
+              placeholder="Location (e.g. Remote, India)"
+              className="rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-white placeholder-zinc-500 focus:border-sky-500 focus:outline-none"
+            />
+            <button
+              onClick={handleConnectLinkedIn}
+              disabled={linkedinBusy !== null}
+              className="rounded-xl border border-sky-500/40 bg-sky-500/15 px-3.5 py-2 text-xs font-semibold text-sky-200 hover:bg-sky-500/25 disabled:opacity-40 cursor-pointer"
+            >
+              {linkedinBusy === "connect" ? "Waiting for Login..." : linkedinConnected ? "Reconnect LinkedIn" : "Connect LinkedIn"}
+            </button>
+            <button
+              onClick={handleRunLinkedInEasyApply}
+              disabled={!profile || !linkedinConnected || linkedinBusy !== null}
+              className="flex items-center gap-1.5 rounded-xl bg-sky-500 px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-sky-400 disabled:opacity-40 cursor-pointer"
+            >
+              {linkedinBusy === "apply" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Play className="h-3.5 w-3.5" />}
+              {linkedinBusy === "apply" ? "Applying on LinkedIn..." : "Auto-Apply LinkedIn Easy Apply"}
+            </button>
+          </div>
         </div>
 
         {/* Tabs */}

@@ -13,3 +13,5 @@ next-env.d.ts
 .DS_Store
 .vercel
 .env*
+worker/.linkedin_profile/
+worker/.venv_linux/
